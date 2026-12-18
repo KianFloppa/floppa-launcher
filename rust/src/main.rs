@@ -26,6 +26,11 @@ static API_URL: OnceLock<String> = OnceLock::new();
 fn site() -> &'static str { SITE_URL.get().map(|s| s.as_str()).unwrap_or(SITE) }
 fn api_url() -> &'static str { API_URL.get().map(|s| s.as_str()).unwrap_or(API) }
 
+/// Floppa Mining's graphics on Windows (Settings): "vulkan" (default) or "d3d12".
+fn gfx_driver(cfg: &Cfg) -> &'static str {
+    if cfg.get_str("launcher", "gfx", "vulkan") == "d3d12" { "d3d12" } else { "vulkan" }
+}
+
 fn arg(a: &str) -> bool { std::env::args().any(|x| x == a) }
 /// A folder path short enough for one settings row: the home folder as ~, the middle cut out when it is long.
 fn short_path(p: &std::path::Path) -> String {
@@ -817,7 +822,14 @@ impl App {
             return;
         }
         let exe = game_dir(&self.cur).join(self.exe_name());
-        match std::process::Command::new(&exe).arg(format!("--launcher={LAUNCHER_VERSION}")).current_dir(game_dir(&self.cur)).spawn() {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.arg(format!("--launcher={LAUNCHER_VERSION}"));
+        // 3.11.0 (Kian 2026-12-18): Floppa Mining on Windows starts with the graphics chosen in Settings (Vulkan by
+        // default; Godot falls back to the other one by itself if the chosen one can't start). Other games: their own.
+        if !IS_LINUX && self.cur == "mining" {
+            cmd.arg("--rendering-driver").arg(gfx_driver(&self.cfg));
+        }
+        match cmd.current_dir(game_dir(&self.cur)).spawn() {
             Ok(child) => {
                 if self.cur != "mining" { self.child = Some((self.cur.clone(), child)); }
                 self.status = format!("Starting {}...", game(&self.cur).title);
@@ -1747,7 +1759,9 @@ impl App {
             + std::iter::once(tr("Auto")).chain(i18n::LANGS.iter().map(|l| l.1.to_string()))
                 .map(|n| ui.painter().layout_no_wrap(n, font(14.0), Color32::WHITE).size().x + 22.0).sum::<f32>();
         let w = longest.max(lang_row).min(1040.0);
-        let h = 16.0 + 40.0 + toggles.len() as f32 * 32.0 + 12.0 + actions.len() as f32 * 32.0 + 12.0 + 36.0;
+        // 3.11.0 (Kian 2026-12-18): Floppa Mining's graphics on Windows: Vulkan (default) or DirectX 12. Linux is always Vulkan.
+        let gfx_h = if lin { 0.0 } else { 40.0 };
+        let h = gfx_h + 16.0 + 40.0 + toggles.len() as f32 * 32.0 + 12.0 + actions.len() as f32 * 32.0 + 12.0 + 36.0;
         let panel = Rect::from_min_size(Pos2::new(gear.max.x - w, gear.max.y + 6.0), Vec2::new(w, h));
         let p = ui.painter().clone();
         // click outside closes it
@@ -1779,6 +1793,29 @@ impl App {
             lx += tw + 6.0;
         }
         y += 40.0;
+        if !lin {
+            let gr = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(w - 12.0, 34.0));
+            let gw = p.t(Pos2::new(gr.min.x + 12.0, gr.center().y), Align2::LEFT_CENTER, "Floppa Mining graphics", font(15.0), Color32::from_white_alpha(170)).width();
+            let mut gx = gr.min.x + 12.0 + gw + 14.0;
+            let cur_gfx = gfx_driver(&self.cfg);
+            for (code, name) in [("vulkan", "Vulkan"), ("d3d12", "DirectX 12")] {
+                let tw = p.layout_no_wrap(name.to_string(), font(14.0), Color32::WHITE).size().x + 16.0;
+                let cr = Rect::from_min_size(Pos2::new(gx, gr.center().y - 13.0), Vec2::new(tw, 26.0));
+                let resp = ui.allocate_rect(cr, Sense::click());
+                let on = cur_gfx == code;
+                p.rect(cr, CornerRadius::same(13), if on { Color32::from_rgba_unmultiplied(255, 209, 102, 36) } else if resp.hovered() { Color32::from_white_alpha(14) } else { Color32::TRANSPARENT },
+                    Stroke::new(1.0_f32, if on { GOLD } else { Color32::from_white_alpha(40) }), StrokeKind::Inside);
+                p.text(cr.center(), Align2::CENTER_CENTER, name, font(14.0), if on { GOLD } else { Color32::WHITE });
+                if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                if resp.clicked() && !on {
+                    self.cfg.set_str("launcher", "gfx", code);
+                    self.cfg.save();
+                    self.status = format!("Floppa Mining starts with {name} from the next PLAY.");
+                }
+                gx += tw + 6.0;
+            }
+            y += 40.0;
+        }
         for (sec, key, label, def) in toggles {
             let r = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(w - 12.0, 30.0));
             let resp = ui.allocate_rect(r, Sense::click());

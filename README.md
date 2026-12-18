@@ -180,6 +180,7 @@ Friends then see IN LAUNCHER in FloppaNet 1.11+ (account server 2.1 counts a bea
   the room (it ran under them since the FloppaChat button).
 - 3.10.2 (2026-12-10, Kian): the title is the ONE-line logo (press kit `floppa-mining-logo-one-line-512.png`, 230 px wide); 3.10.0/3.10.1 used the two-line logo, which pushed into the players line and the game arrow. Kian had asked for one line.
 - 3.10.3 (2026-12-18, Kian): the game menu shows the Floppa Mining logo too (was the old text title). LATEST UPDATES loads again as soon as the update check or PLAY finds a version that isn't the newest card yet (before: only at start, on a game switch or every 10 minutes, so a launcher left open showed the old patch notes after updating). Once per version, so a late news.json can't loop.
+- 3.11.0 (2026-12-18, Kian): Settings has "Floppa Mining graphics: Vulkan / DirectX 12" on Windows, Vulkan by default. PLAY starts Floppa Mining with --rendering-driver vulkan or d3d12 (Godot falls back to the other one by itself if the chosen one can't start). Linux is always Vulkan; the other games keep their own.
 - 3.10.0 (2026-12-10, Kian): Floppa Mining's title is its real two-line logo (FLOPPA over MINING, the press kit's
   `floppa-mining-logo-two-lines-512.png` as `rust/assets/logo_mining.png`), not the old one-line text; other games keep
   their text. New **Friends** button (logged in only, shows open requests as "Friends (1)"): add a friend by player
