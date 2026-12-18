@@ -132,6 +132,9 @@ struct App {
     /// News pictures already shown this session, by address (no new download when switching tabs).
     img_cache: HashMap<String, egui::TextureHandle>,
     news_loaded: bool,
+    /// 3.10.3 (Kian 2026-12-18): the game version the patch notes were last fetched again for, so a new version found
+    /// by the update check (or by PLAY) refreshes LATEST UPDATES right away instead of 10 minutes later
+    news_for: String,
     bg: HashMap<&'static str, egui::TextureHandle>,
     recheck_at: Instant,
     running_check_at: Instant,
@@ -304,7 +307,7 @@ impl App {
             tx, rx, ctx: ctx.clone(), cfg, cur, manifest: Value::Null, mstore: HashMap::new(), installed: String::new(),
             busy: false, self_updating: false, update_ready: None, opened: Instant::now(), check_failed: false, status: "Checking for updates...".into(), progress: None,
             speed: 0.0, last_prog: (Instant::now(), 0), game_running: false, child: None, news: vec![], news_gen: 0, img_cache: HashMap::new(),
-            news_loaded: false, bg, recheck_at: Instant::now() + Duration::from_secs(600), running_check_at: Instant::now(),
+            news_loaded: false, news_for: String::new(), bg, recheck_at: Instant::now() + Duration::from_secs(600), running_check_at: Instant::now(),
             ask_folder: false,
             settings_open: false, page: Page::None, f_name: String::new(), f_pw: String::new(), f_pw2: String::new(),
             f_msg: String::new(), f_busy: false, acc_id: String::new(), acc_token: String::new(), acc_name: String::new(),
@@ -566,6 +569,15 @@ impl App {
         if id != self.cur {
             if valid { self.mstore.insert(id, data.unwrap()); }
             return;
+        }
+        // 3.10.3 (Kian 2026-12-18): a new version on the site means new patch notes: load LATEST UPDATES again when
+        // the newest card isn't that version yet (once per version, so a late news.json can't make a loop)
+        if let Some(gv) = data.as_ref().filter(|_| valid).and_then(|d| d["game"].as_str()).map(String::from) {
+            let name = vname_for(&self.cur, &gv);
+            if self.news_loaded && self.news_for != gv && self.news.first().map(|c| c.v != name).unwrap_or(true) {
+                self.news_for = gv;
+                self.fetch_news();
+            }
         }
         if play {
             self.busy = false;
@@ -1381,11 +1393,7 @@ impl App {
         // 3.10.0 (Kian): Floppa Mining shows its real logo (3.10.2: the one-line version of the press kit logo), not
         // the old one-line text; the other games keep their title text
         let tw = if g.id == "mining" {
-            let tex = self.logo_mining.get_or_insert_with(|| {
-                let img = image::load_from_memory(include_bytes!("../assets/logo_mining.png")).expect("logo").to_rgba8();
-                let size = [img.width() as usize, img.height() as usize];
-                ui.ctx().load_texture("logo-mining", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::LINEAR)
-            }).clone();
+            let tex = self.mining_logo(ui);
             // 3.10.2 (Kian): the ONE-line logo, so the title stays one line high and nothing overlaps it
             let w = 230.0;
             let h = w * tex.size()[1] as f32 / tex.size()[0] as f32;
@@ -1518,6 +1526,15 @@ impl App {
         if self.ask_folder && self.page == Page::None { self.draw_folder_ask(ui); }
     }
 
+    /// The Floppa Mining logo (press kit PNG), loaded once; used by the title and the game menu.
+    fn mining_logo(&mut self, ui: &egui::Ui) -> egui::TextureHandle {
+        self.logo_mining.get_or_insert_with(|| {
+            let img = image::load_from_memory(include_bytes!("../assets/logo_mining.png")).expect("logo").to_rgba8();
+            let size = [img.width() as usize, img.height() as usize];
+            ui.ctx().load_texture("logo-mining", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::LINEAR)
+        }).clone()
+    }
+
     /// 3.6.0 (Kian 2026-11-28): the game menu under the title, like floppaland.com's: the games that show, finished
     /// ones first, the current one marked. A click switches; a click outside closes it.
     fn draw_game_menu(&mut self, ui: &mut egui::Ui, anchor: Rect, shown: &[&'static Game]) {
@@ -1552,7 +1569,16 @@ impl App {
                 }
                 let [cr, cg, cb] = gg.color;
                 let col = if can { Color32::from_rgb(cr, cg, cb) } else { Color32::from_rgba_unmultiplied(cr, cg, cb, 110) };
-                p.t(Pos2::new(r.min.x + 16.0, r.min.y + 6.0), Align2::LEFT_TOP, gg.title, font(24.0), col);
+                // 3.10.3 (Kian 2026-12-18): Floppa Mining shows its real logo here too, like the title above
+                if gg.id == "mining" {
+                    let tex = self.mining_logo(ui);
+                    let h = 26.0;
+                    let w = h * tex.size()[0] as f32 / tex.size()[1] as f32;
+                    let tint = if can { Color32::WHITE } else { Color32::from_white_alpha(110) };
+                    p.image(tex.id(), Rect::from_min_size(Pos2::new(r.min.x + 16.0, r.min.y + 8.0), Vec2::new(w, h)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), tint);
+                } else {
+                    p.t(Pos2::new(r.min.x + 16.0, r.min.y + 6.0), Align2::LEFT_TOP, gg.title, font(24.0), col);
+                }
                 let mut sub = format!("{} · {}", tr(gg.kind), tr(gg.tag).to_lowercase());
                 if let Some(n) = self.online.get(gg.id).filter(|n| **n > 0) { sub.push_str(&format!(" · {}", tr(&format!("{n} in-game")))); }
                 p.t(Pos2::new(r.min.x + 16.0, r.min.y + 38.0), Align2::LEFT_TOP, &sub, font(13.0), Color32::from_white_alpha(170));
