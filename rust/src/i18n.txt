@@ -1070,3 +1070,22 @@ de Name
 pl Nazwa
 uk Ім'я
 ru Имя
+
+# ---- tray menu (3.11.1, same words as Floppa StreamChat's)
+Show Floppa Launcher
+de Floppa Launcher anzeigen
+pl Pokaż Floppa Launcher
+uk Показати Floppa Launcher
+ru Показать Floppa Launcher
+
+Check For Updates
+de Nach Updates suchen
+pl Sprawdź aktualizacje
+uk Перевірити оновлення
+ru Проверить обновления
+
+Exit
+de Beenden
+pl Zamknij
+uk Вийти
+ru Выйти

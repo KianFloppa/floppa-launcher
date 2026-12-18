@@ -6,6 +6,8 @@
 
 mod core;
 mod i18n;
+#[allow(dead_code)] // the menu is Windows only
+mod traymenu;
 
 use crate::core::*;
 use crate::i18n::tr;
@@ -80,7 +82,7 @@ enum Msg {
     Api { kind: &'static str, code: u16, data: Value },
     Show,
     Update(String), // the game that asked (3.1)
-    Tray(u8), // 0 open, 1 play, 2 check, 3 quit
+    Tray(u8), // 0 show, 2 check, 3 quit (1 was "Play" until 3.11.1)
     Tick,
     ChatManifest(Option<Value>),          // 3.2: FloppaChat's manifest (chat.json)
     ChatProgress(u64, u64),
@@ -357,40 +359,44 @@ impl App {
     // 3.0.2: a window hidden with Visible(false) gets no more frames on Windows, so it never handled the
     // "show" commands (tray click, menu, the game's "Update now"): the launcher looked dead. These threads now
     // show the window through Windows directly; its frames start again and update() handles the message.
+    // 3.11.1 (Kian, 2026-12-18): the right-click menu is the app's own dark menu (traymenu.rs), like Floppa StreamChat's
+    // and Floppa Studio's, with the same words and order; "Play" is gone (no game is chosen from the tray).
     #[cfg(windows)]
     fn setup_tray(&mut self) {
-        use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
         let img = image::load_from_memory(include_bytes!("../assets/tray.png")).map(|i| i.to_rgba8()).ok();
         let Some(img) = img else { return };
         let Ok(icon) = tray_icon::Icon::from_rgba(img.clone().into_raw(), img.width(), img.height()) else { return };
-        let menu = Menu::new();
-        let items = [MenuItem::new(tr("Open"), true, None), MenuItem::new(tr("Play"), true, None), MenuItem::new(tr("Check for updates"), true, None), MenuItem::new(tr("Quit"), true, None)];
-        let _ = menu.append(&items[0]);
-        let _ = menu.append(&items[1]);
-        let _ = menu.append(&items[2]);
-        let _ = menu.append(&PredefinedMenuItem::separator());
-        let _ = menu.append(&items[3]);
-        let ids: Vec<_> = items.iter().map(|i| i.id().clone()).collect();
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
-            if let Some(i) = ids.iter().position(|x| *x == e.id) {
-                if i == 3 { std::process::exit(0); } // Quit works even while the window gets no frames
-                let _ = tx.send(Msg::Tray(i as u8));
-                wake_window();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.request_repaint();
-            }
-        }));
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         tray_icon::TrayIconEvent::set_event_handler(Some(move |e: tray_icon::TrayIconEvent| {
-            if let tray_icon::TrayIconEvent::Click { button: tray_icon::MouseButton::Left, .. } = e {
-                let _ = tx.send(Msg::Show);
-                wake_window();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx.request_repaint();
+            let tray_icon::TrayIconEvent::Click { button, button_state: tray_icon::MouseButtonState::Up, position, .. } = e else { return };
+            let send = {
+                let (tx, ctx) = (tx.clone(), ctx.clone());
+                move |m: Msg| {
+                    let _ = tx.send(m);
+                    wake_window();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.request_repaint();
+                }
+            };
+            match button {
+                tray_icon::MouseButton::Left => send(Msg::Show),
+                tray_icon::MouseButton::Right => {
+                    use crate::traymenu::Item;
+                    let items = vec![
+                        Item { label: tr(&format!("Show {APP_NAME}")), line_above: false },
+                        Item { label: tr("Check For Updates"), line_above: true },
+                        Item { label: tr("Exit"), line_above: false },
+                    ];
+                    crate::traymenu::show(position.x as i32, position.y as i32, items, std::sync::Arc::new(move |i| match i {
+                        0 => send(Msg::Tray(0)),
+                        1 => send(Msg::Tray(2)),
+                        _ => std::process::exit(0), // works even while the window gets no frames
+                    }));
+                }
+                _ => {}
             }
         }));
-        self._tray = tray_icon::TrayIconBuilder::new().with_icon(icon).with_tooltip(APP_NAME).with_menu(Box::new(menu)).build().ok();
+        self._tray = tray_icon::TrayIconBuilder::new().with_icon(icon).with_tooltip(APP_NAME).build().ok();
     }
 
     #[cfg(target_os = "linux")]
@@ -419,7 +425,8 @@ impl App {
                 let item = |label: &str, n: u8| -> ksni::MenuItem<Self> {
                     StandardItem { label: label.into(), activate: Box::new(move |t: &mut T| t.send(Msg::Tray(n))), ..Default::default() }.into()
                 };
-                vec![item(&tr("Open"), 0), item(&tr("Play"), 1), item(&tr("Check for updates"), 2), ksni::MenuItem::Separator, item(&tr("Quit"), 3)]
+                // the same words and order as on Windows (the desktop draws this menu, so its look stays the desktop's)
+                vec![item(&tr(&format!("Show {APP_NAME}")), 0), ksni::MenuItem::Separator, item(&tr("Check For Updates"), 2), item(&tr("Exit"), 3)]
             }
         }
         let t = T { tx: self.tx.clone(), ctx: self.ctx.clone() };
@@ -1105,7 +1112,6 @@ impl App {
                 }
                 Msg::Tray(n) => match n {
                     0 => self.show_window(),
-                    1 => { self.show_window(); self.on_play(); }
                     2 => { self.show_window(); self.check_now(); }
                     _ => std::process::exit(0),
                 },
