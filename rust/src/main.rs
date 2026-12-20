@@ -8,6 +8,7 @@ mod core;
 mod i18n;
 #[allow(dead_code)] // the menu is Windows only
 mod traymenu;
+mod notifypop;
 
 use crate::core::*;
 use crate::i18n::tr;
@@ -144,6 +145,7 @@ struct App {
     news_for: String,
     bg: HashMap<&'static str, egui::TextureHandle>,
     recheck_at: Instant,
+    daily_check_at: Instant,
     running_check_at: Instant,
     settings_open: bool,
     ask_folder: bool,       // 3.5.5 (Linux): the "where should the games go?" window before the first install
@@ -200,6 +202,17 @@ fn main() -> eframe::Result<()> {
     // wait a little so the desktop and the graphics driver are ready before the window and its GL context are made
     if std::env::args().any(|a| a == "--tray") { std::thread::sleep(Duration::from_secs(20)); }
     if let Some(s) = arg_val("--site=") { let _ = SITE_URL.set(s); }
+    // 3.12.0: --popup-preview=major|small|daily shows one notification popup and quits (for checking its look)
+    if let Some(k) = arg_val("--popup-preview=") {
+        let (t, b, g) = match k.as_str() {
+            "small" => ("Version 1.7.24 is out", "Click to open the launcher and play it.", false),
+            "daily" => ("Your daily reward is ready!", "Day 5 of your streak is waiting. Open Floppa Mining to claim it.", true),
+            _ => ("Major update! Version 1.8 is out", "Click to open the launcher and play it.", true),
+        };
+        notifypop::show(t, b, g, std::sync::Arc::new(|| {}));
+        std::thread::sleep(Duration::from_secs(4));
+        return Ok(());
+    }
     if let Some(s) = arg_val("--api=") { let _ = API_URL.set(s); }
     // one launcher at a time: if one runs already, ask it to show itself (or update) and quit
     // Right after an update (the old exe is still next to us as .old) the old launcher may not have let go of the
@@ -314,7 +327,7 @@ impl App {
             tx, rx, ctx: ctx.clone(), cfg, cur, manifest: Value::Null, mstore: HashMap::new(), installed: String::new(),
             busy: false, self_updating: false, update_ready: None, opened: Instant::now(), check_failed: false, status: "Checking for updates...".into(), progress: None,
             speed: 0.0, last_prog: (Instant::now(), 0), game_running: false, child: None, news: vec![], news_gen: 0, img_cache: HashMap::new(),
-            news_loaded: false, news_for: String::new(), bg, recheck_at: Instant::now() + Duration::from_secs(600), running_check_at: Instant::now(),
+            news_loaded: false, news_for: String::new(), bg, recheck_at: Instant::now() + Duration::from_secs(600), daily_check_at: Instant::now() + Duration::from_secs(20), running_check_at: Instant::now(),
             ask_folder: false,
             settings_open: false, page: Page::None, f_name: String::new(), f_pw: String::new(), f_pw2: String::new(),
             f_msg: String::new(), f_busy: false, acc_id: String::new(), acc_token: String::new(), acc_name: String::new(),
@@ -913,8 +926,38 @@ impl App {
         });
     }
 
+    /// 3.12.0: the launcher's own popup (notifypop.rs); a click opens the launcher
+    fn popup(&self, title: &str, body: &str, gold: bool) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        notifypop::show(title, body, gold, std::sync::Arc::new(move || {
+            let _ = tx.send(Msg::Show);
+            wake_window();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.request_repaint();
+        }));
+    }
+
+    /// 3.12.0 (Kian, 2026-12-20): the daily reward reminder, like the Android app's: the game writes when the next
+    /// reward is ready (daily_reminder.cfg in its user folder, when you claim one). ONE popup at that time; a missed
+    /// day brings no second one (the next is only planned after playing again). Not while the game is open.
+    fn maybe_daily(&mut self) {
+        if !self.cfg.get_bool("win", "notify_daily", true) || self.game_running { return; }
+        let c = Cfg::load(mining_user_dir().join("daily_reminder.cfg"));
+        let at: i64 = c.get_str("daily", "at", "0").trim_matches('"').parse().unwrap_or(0);
+        if at <= 0 || at.to_string() == self.cfg.get_str("win", "daily_done", "") { return; }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        if now < at { return; }
+        self.cfg.set_str("win", "daily_done", &at.to_string());
+        self.cfg.save();
+        if now - at > 12 * 3600 { return; } // the PC was off all that time: too late to be useful
+        let day: i64 = c.get_str("daily", "day", "0").trim_matches('"').parse().unwrap_or(0);
+        let body = if day > 1 { format!("Day {day} of your streak is waiting. Open Floppa Mining to claim it.") }
+            else { "A new daily reward is waiting in Floppa Mining.".to_string() };
+        self.popup("Your daily reward is ready!", &body, true);
+    }
+
     fn maybe_notify(&mut self, d: &Value) {
-        if !self.cfg.get_bool("win", "notify", false) { return; }
+        if !self.cfg.get_bool("win", "notify", true) { return; }
         let g = d["game"].as_str().unwrap_or("").to_string();
         let last = self.cfg.get_str("win", "notified", "");
         if last.is_empty() {
@@ -925,8 +968,13 @@ impl App {
         if !g.is_empty() && g != last && newer(&g, &last) {
             self.cfg.set_str("win", "notified", &g);
             self.cfg.save();
-            let how = if self.game_running { "It installs when you close the game." } else { "Open the launcher to play it." };
-            toast(&format!("Floppa Mining {} is out", vname(&g)), how);
+            // 3.12.0: "kind" (major / regular) comes from the site's release tool; without one it counts as regular.
+            // Default: major updates only; "Also small updates" adds the rest.
+            let major = d["kind"].as_str() == Some("major");
+            if !major && !self.cfg.get_bool("win", "notify_all", false) { return; }
+            let how = if self.game_running { "It installs when you close the game." } else { "Click to open the launcher and play it." };
+            let title = if major { format!("Major update! {} is out", vname(&g)) } else { format!("{} is out", vname(&g)) };
+            self.popup(&title, how, major);
         }
     }
 
@@ -1124,6 +1172,10 @@ impl App {
                 }
                 Msg::ChatAsk => self.chat_wait = Some(Instant::now() + Duration::from_secs(15)),
                 Msg::Tick => {
+                    if Instant::now() >= self.daily_check_at {
+                        self.daily_check_at = Instant::now() + Duration::from_secs(30);
+                        self.maybe_daily();
+                    }
                     // 3.4: FloppaChat asked for its update and is closing: once it is gone, update and open it
                     if let Some(until) = self.chat_wait {
                         if !chat_running() { self.chat_wait = None; self.chat_click = true; self.fetch_chat(); }
@@ -1737,11 +1789,14 @@ impl App {
 
     fn draw_settings(&mut self, ui: &mut egui::Ui, gear: Rect) {
         let lin = IS_LINUX;
-        let toggles: [(&str, &str, &str, bool); 6] = [
+        let toggles: [(&str, &str, &str, bool); 8] = [
             ("launcher", "hide_in_work", "Hide in-work games (public tests and betas)", true),
             ("launcher", "hide_cancelled", "Hide cancelled games (no more updates, still playable)", true),
             ("launcher", "quit_on_play", "Quit the launcher when the game starts (off: it waits in the tray)", false),
-            ("win", "notify", if lin { "Notifications for new updates" } else { "Windows notifications for new updates" }, false),
+            // 3.12.0 (Kian, 2026-12-20): major updates only by default, small ones on request, one daily reminder
+            ("win", "notify", "Notifications for major updates", true),
+            ("win", "notify_all", "Also notify me about small updates", false),
+            ("win", "notify_daily", "Daily reward reminder (once, when it's ready)", true),
             ("win", "autostart", if lin { "Start with the PC (in the tray)" } else { "Start with Windows (in the tray)" }, false),
             ("win", "tray_on_close", "Closing the window keeps it in the tray", false),
         ];
@@ -1840,7 +1895,8 @@ impl App {
                     && !shown_games(self.cfg.get_bool("launcher", "hide_in_work", true), self.cfg.get_bool("launcher", "hide_cancelled", true)).iter().any(|g| g.id == self.cur) {
                     self.switch_game("mining");
                 }
-                if key == "notify" && !on { toast(APP_NAME, "Notifications are on. You'll get one when a new Floppa Mining update is out."); }
+                if key == "notify" && !on { self.popup("Notifications are on", "You'll get one like this when a major Floppa Mining update is out.", true); }
+                if key == "notify_all" && !on { self.popup("Small updates too", "You'll also hear about the smaller updates with fixes.", false); }
             }
             y += 32.0;
         }

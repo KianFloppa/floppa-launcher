@@ -3,6 +3,8 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut r = winresource::WindowsResource::new();
         r.set_icon("assets/icon.ico");
+        // 3.12.0: the Floppa Mining logo for the notification popup (notifypop.rs loads resource 2)
+        r.set_icon_with_id("assets/mining_notify.ico", "2");
         r.set("ProductName", "Floppa Launcher");
         r.set("FileDescription", "Floppa Launcher");
         r.set("CompanyName", "KianFloppa");
