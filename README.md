@@ -39,7 +39,7 @@ Uninstalling is deleting that folder (and the shortcuts, if you made any).
 
 The Windows launcher is built by GitHub Actions from this source
 ([workflow](.github/workflows/launcher-windows.yml)); every build and game download is published on this repository's
-[releases](https://github.com/KianFloppa/floppamining-launcher/releases). Building it yourself:
+[releases](https://github.com/KianFloppa/floppa-launcher/releases). Building it yourself:
 
 ```
 cd rust

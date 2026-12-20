@@ -14,7 +14,7 @@ Download address of a file: URL + its name. From Python: `from publish import pu
 """
 import hashlib, json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
-REPO = "KianFloppa/floppamining-launcher"
+REPO = "KianFloppa/floppa-launcher"
 URL = f"https://github.com/{REPO}/releases/download/downloads/"
 REMOTE = f"https://github.com/{REPO}"
 

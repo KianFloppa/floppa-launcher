@@ -3,7 +3,7 @@
 # - Push builds to the branch `incoming` (only the files under builds/): every file is uploaded to the release
 #   (builds/files/<sha>.zst as <sha>.zst), then the branch is deleted again.
 # - Run by hand (Actions > Publish builds > Run workflow) to upload what builds/ on main has now.
-# Download address of every file: https://github.com/KianFloppa/floppamining-launcher/releases/download/downloads/<name>
+# Download address of every file: https://github.com/KianFloppa/floppa-launcher/releases/download/downloads/<name>
 # A file that is already there with the same size is skipped; one with another size is replaced (the Android apk).
 # The Android app also goes up as FloppaMining-android-<version>.apk (the 3 newest are kept), see the sign step.
 # An unsigned Android apk is signed first (same secrets as sign-android.yml, which only handles old pushes to main).
