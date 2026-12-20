@@ -1089,3 +1089,100 @@ de Beenden
 pl Zamknij
 uk Вийти
 ru Выйти
+
+# ---- 3.12 notifications
+Notifications
+de Benachrichtigungen
+pl Powiadomienia
+uk Сповіщення
+ru Уведомления
+
+Major updates
+de Große Updates
+pl Duże aktualizacje
+uk Великі оновлення
+ru Крупные обновления
+
+Every update
+de Jedes Update
+pl Każda aktualizacja
+uk Кожне оновлення
+ru Каждое обновление
+
+Off
+de Aus
+pl Wyłączone
+uk Вимкнено
+ru Выкл.
+
+Graphics
+de Grafik
+pl Grafika
+uk Графіка
+ru Графика
+
+Back
+de Zurück
+pl Wstecz
+uk Назад
+ru Назад
+
+Notifications for major updates (new worlds, big features)
+de Benachrichtigungen für große Updates (neue Welten, große Neuerungen)
+pl Powiadomienia o dużych aktualizacjach (nowe światy, duże nowości)
+uk Сповіщення про великі оновлення (нові світи, великі функції)
+ru Уведомления о крупных обновлениях (новые миры, большие функции)
+
+Also notify me about small updates (fixes)
+de Auch bei kleinen Updates benachrichtigen (Fehlerbehebungen)
+pl Powiadamiaj też o małych aktualizacjach (poprawki)
+uk Також сповіщати про малі оновлення (виправлення)
+ru Также уведомлять о небольших обновлениях (исправления)
+
+Daily reward reminder (once, when it's ready)
+de Erinnerung an die tägliche Belohnung (einmal, wenn sie bereit ist)
+pl Przypomnienie o codziennej nagrodzie (raz, gdy będzie gotowa)
+uk Нагадування про щоденну нагороду (один раз, коли вона готова)
+ru Напоминание о ежедневной награде (один раз, когда она готова)
+
+Send a test notification
+de Test-Benachrichtigung senden
+pl Wyślij powiadomienie testowe
+uk Надіслати тестове сповіщення
+ru Отправить тестовое уведомление
+
+They show in the corner of the screen and never take you out of a game.
+de Sie erscheinen in der Bildschirmecke und holen dich nie aus einem Spiel.
+pl Pojawiają się w rogu ekranu i nigdy nie wyrzucają cię z gry.
+uk Вони з'являються в куті екрана й ніколи не виривають тебе з гри.
+ru Они появляются в углу экрана и никогда не выкидывают тебя из игры.
+
+The launcher has to run (in the tray) for them to show.
+de Dafür muss der Launcher laufen (im Infobereich).
+pl Launcher musi działać (w zasobniku), żeby się pojawiały.
+uk Для цього лаунчер має працювати (у треї).
+ru Для этого лаунчер должен работать (в трее).
+
+Floppa Mining notifications work
+de Floppa-Mining-Benachrichtigungen funktionieren
+pl Powiadomienia Floppa Mining działają
+uk Сповіщення Floppa Mining працюють
+ru Уведомления Floppa Mining работают
+
+You'll get messages like this for new updates and your daily reward.
+de So bekommst du Nachrichten zu neuen Updates und deiner täglichen Belohnung.
+pl Takie wiadomości dostaniesz o nowych aktualizacjach i codziennej nagrodzie.
+uk Такі повідомлення ти отримуватимеш про оновлення та щоденну нагороду.
+ru Такие сообщения ты будешь получать об обновлениях и ежедневной награде.
+
+Your daily reward is ready!
+de Deine tägliche Belohnung ist bereit!
+pl Twoja codzienna nagroda jest gotowa!
+uk Твоя щоденна нагорода готова!
+ru Твоя ежедневная награда готова!
+
+Click to open the launcher and play it.
+de Klicke, um den Launcher zu öffnen und zu spielen.
+pl Kliknij, aby otworzyć launcher i zagrać.
+uk Натисни, щоб відкрити лаунчер і грати.
+ru Нажми, чтобы открыть лаунчер и играть.

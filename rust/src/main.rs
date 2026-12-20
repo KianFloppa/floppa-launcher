@@ -148,6 +148,9 @@ struct App {
     daily_check_at: Instant,
     running_check_at: Instant,
     settings_open: bool,
+    /// 3.12.1: 0 = the main settings, 1 = Notifications
+    settings_page: u8,
+    lang_open: bool,
     ask_folder: bool,       // 3.5.5 (Linux): the "where should the games go?" window before the first install
     page: Page,
     f_name: String,
@@ -329,7 +332,7 @@ impl App {
             speed: 0.0, last_prog: (Instant::now(), 0), game_running: false, child: None, news: vec![], news_gen: 0, img_cache: HashMap::new(),
             news_loaded: false, news_for: String::new(), bg, recheck_at: Instant::now() + Duration::from_secs(600), daily_check_at: Instant::now() + Duration::from_secs(20), running_check_at: Instant::now(),
             ask_folder: false,
-            settings_open: false, page: Page::None, f_name: String::new(), f_pw: String::new(), f_pw2: String::new(),
+            settings_open: false, settings_page: 0, lang_open: false, page: Page::None, f_name: String::new(), f_pw: String::new(), f_pw2: String::new(),
             f_msg: String::new(), f_busy: false, acc_id: String::new(), acc_token: String::new(), acc_name: String::new(),
             self_update_ok: !arg("--no-self-update") && !cfg!(debug_assertions), shot: arg_val("--shot="), shot_at: None,
             hidden: arg("--tray"), nudge: 0, need: Default::default(), quit_at: None, here_at: None, panel_h: 420.0,
@@ -348,6 +351,8 @@ impl App {
         if arg("--update") { app.check_now(); }
         match arg_val("--open=").as_deref() {      // screenshots for tests
             Some("settings") => app.settings_open = true,
+            Some("notifications") => { app.settings_open = true; app.settings_page = 1; }
+            Some("language") => { app.settings_open = true; app.lang_open = true; }
             Some("folder") => app.ask_folder = true,   // 3.5.5: the first-install question (3.6.0: Windows too)
             Some("games") => app.menu_open = true,     // 3.6.0: the game menu
             Some("uninstall") => app.confirm_uninstall = true,
@@ -1414,7 +1419,7 @@ impl App {
         let shown = shown_games(self.cfg.get_bool("launcher", "hide_in_work", true), self.cfg.get_bool("launcher", "hide_cancelled", true));
         let has_menu = shown.len() > 1;   // one game showing: no arrow, no menu
         let gear = Rect::from_min_size(Pos2::new(1068.0 - 46.0, 27.0), Vec2::new(46.0, 40.0));
-        if button(ui, gear, "⚙", 20.0, Look::Dark, true).clicked() { self.settings_open = !self.settings_open; self.menu_open = false; }
+        if button(ui, gear, "⚙", 20.0, Look::Dark, true).clicked() { self.settings_open = !self.settings_open; self.menu_open = false; self.settings_page = 0; self.lang_open = false; }
         let acc_text = if !self.acc_name.is_empty() { format!("👤 {}", self.acc_name) } else if !self.acc_id.is_empty() { "👤 ...".into() } else { tr("Log in") };
         // 3.4.1: FloppaChat's button has its icon left of the text (room made with spaces, the text stays centred)
         // 3.10.0: Friends (logged in only), left of the account
@@ -1787,16 +1792,41 @@ impl App {
         }
     }
 
+    /// 3.12.1 (Kian, 2026-12-20): a small arrow drawn with lines (no symbol glyphs): right = ">" , left = "<", down = "v"
+    fn chevron(p: &egui::Painter, c: Pos2, dir: u8, col: Color32) {
+        let s = 4.5;
+        let pts = match dir {
+            0 => [Pos2::new(c.x - s * 0.5, c.y - s), Pos2::new(c.x + s * 0.5, c.y), Pos2::new(c.x - s * 0.5, c.y + s)],
+            1 => [Pos2::new(c.x + s * 0.5, c.y - s), Pos2::new(c.x - s * 0.5, c.y), Pos2::new(c.x + s * 0.5, c.y + s)],
+            _ => [Pos2::new(c.x - s, c.y - s * 0.5), Pos2::new(c.x, c.y + s * 0.5), Pos2::new(c.x + s, c.y - s * 0.5)],
+        };
+        p.line_segment([pts[0], pts[1]], Stroke::new(1.8_f32, col));
+        p.line_segment([pts[1], pts[2]], Stroke::new(1.8_f32, col));
+    }
+
+    /// one checkbox row; true when it was clicked
+    fn check_row(&self, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, label: &str, on: bool, live: bool) -> bool {
+        let resp = ui.allocate_rect(r, if live { Sense::click() } else { Sense::hover() });
+        if resp.hovered() && live { p.rect_filled(r, CornerRadius::same(6), Color32::from_white_alpha(14)); }
+        let bx = Rect::from_min_size(Pos2::new(r.min.x + 8.0, r.center().y - 8.0), Vec2::splat(16.0));
+        p.rect(bx, CornerRadius::same(4), if on { GOLD } else { Color32::TRANSPARENT }, Stroke::new(1.5_f32, if on { GOLD } else { Color32::from_white_alpha(120) }), StrokeKind::Inside);
+        if on {   // the check mark, drawn (no glyph)
+            let c = bx.center();
+            p.line_segment([Pos2::new(c.x - 4.5, c.y + 0.2), Pos2::new(c.x - 1.3, c.y + 3.4)], Stroke::new(2.0_f32, INK));
+            p.line_segment([Pos2::new(c.x - 1.3, c.y + 3.4), Pos2::new(c.x + 4.6, c.y - 3.6)], Stroke::new(2.0_f32, INK));
+        }
+        p.t(Pos2::new(r.min.x + 34.0, r.center().y), Align2::LEFT_CENTER, label, font(15.0), Color32::WHITE);
+        resp.clicked() && live
+    }
+
     fn draw_settings(&mut self, ui: &mut egui::Ui, gear: Rect) {
         let lin = IS_LINUX;
-        let toggles: [(&str, &str, &str, bool); 8] = [
+        if self.settings_page == 1 { return self.draw_notify_settings(ui, gear); }
+        // 3.12.1 (Kian): the notification switches moved to their own page (the "Notifications" row opens it)
+        let toggles: [(&str, &str, &str, bool); 5] = [
             ("launcher", "hide_in_work", "Hide in-work games (public tests and betas)", true),
             ("launcher", "hide_cancelled", "Hide cancelled games (no more updates, still playable)", true),
             ("launcher", "quit_on_play", "Quit the launcher when the game starts (off: it waits in the tray)", false),
-            // 3.12.0 (Kian, 2026-12-20): major updates only by default, small ones on request, one daily reminder
-            ("win", "notify", "Notifications for major updates", true),
-            ("win", "notify_all", "Also notify me about small updates", false),
-            ("win", "notify_daily", "Daily reward reminder (once, when it's ready)", true),
             ("win", "autostart", if lin { "Start with the PC (in the tray)" } else { "Start with Windows (in the tray)" }, false),
             ("win", "tray_on_close", "Closing the window keeps it in the tray", false),
         ];
@@ -1813,80 +1843,67 @@ impl App {
             (2, "Repair (download the game again)".into()), (3, "Uninstall the game...".into()), (6, desk_label), (7, menu_label), (4, folder_label)];
         if custom { actions.push((5, "Install folder: back to the default".into())); }
         // 3.8.0: as wide as the longest text in the language shown (at least 540)
-        let longest = toggles.iter().map(|t| ui.painter().layout_no_wrap(tr(t.2), font(15.0), Color32::WHITE).size().x + 60.0)
+        let w = toggles.iter().map(|t| ui.painter().layout_no_wrap(tr(t.2), font(15.0), Color32::WHITE).size().x + 60.0)
             .chain(actions.iter().map(|a| ui.painter().layout_no_wrap(tr(&a.1), font(15.0), Color32::WHITE).size().x + 36.0))
-            .fold(540.0_f32, f32::max);
-        let lang_row = ui.painter().layout_no_wrap(tr("Language"), font(15.0), Color32::WHITE).size().x + 50.0
-            + std::iter::once(tr("Auto")).chain(i18n::LANGS.iter().map(|l| l.1.to_string()))
-                .map(|n| ui.painter().layout_no_wrap(n, font(14.0), Color32::WHITE).size().x + 22.0).sum::<f32>();
-        let w = longest.max(lang_row).min(1040.0);
-        // 3.11.0 (Kian 2026-12-18): Floppa Mining's graphics on Windows: Vulkan (default) or DirectX 12. Linux is always Vulkan.
-        let gfx_h = if lin { 0.0 } else { 40.0 };
-        let h = gfx_h + 16.0 + 40.0 + toggles.len() as f32 * 32.0 + 12.0 + actions.len() as f32 * 32.0 + 12.0 + 36.0;
+            .fold(560.0_f32, f32::max).min(1040.0);
+        // 3.12.1 (Kian: "at the bottom it crops out"): the panel always fits the window; rows get a little closer when needed
+        let rows = toggles.len() + 1 + actions.len();
+        let fixed = 44.0 + 12.0 + 12.0 + 40.0;
+        let room = ui.ctx().content_rect().max.y - (gear.max.y + 6.0) - 10.0;
+        let st = ((room - fixed) / rows as f32).clamp(26.0, 32.0);
+        let h = fixed + rows as f32 * st;
         let panel = Rect::from_min_size(Pos2::new(gear.max.x - w, gear.max.y + 6.0), Vec2::new(w, h));
         let p = ui.painter().clone();
+        let lang_open = self.lang_open;
+        let live = !lang_open;   // while the language list is open, only it can be clicked
         // click outside closes it
         let outside = ui.ctx().input(|i| i.pointer.any_click() && i.pointer.interact_pos().map(|q| !panel.contains(q) && !gear.contains(q)).unwrap_or(false));
         p.rect(panel, CornerRadius::same(12), Color32::from_rgb(16, 16, 21), Stroke::new(1.0_f32, Color32::from_white_alpha(40)), StrokeKind::Inside);
         let mut y = panel.min.y + 8.0;
-        // 3.8.0 (Kian): the language: Auto (the system's) and the five, each in its own name; the chosen one in gold
+        // 3.12.1 (Kian: "languages like a selection thing"): one row: Language [dropdown] and, on Windows, the graphics choice
         let chosen = self.cfg.get_str("launcher", "lang", "auto");
+        let auto = tr("Auto");
+        let opts: Vec<(&str, String)> = std::iter::once(("auto", auto.clone())).chain(i18n::LANGS.iter().map(|(c, n)| (*c, n.to_string()))).collect();
+        let cur_name = opts.iter().find(|o| o.0 == chosen).map(|o| o.1.clone()).unwrap_or(auto);
         let lr = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(w - 12.0, 34.0));
         let lw = p.t(Pos2::new(lr.min.x + 12.0, lr.center().y), Align2::LEFT_CENTER, "Language", font(15.0), Color32::from_white_alpha(170)).width();
-        let mut lx = lr.min.x + 12.0 + lw + 14.0;
-        let auto = tr("Auto");
-        let opts: Vec<(&str, String)> = std::iter::once(("auto", auto)).chain(i18n::LANGS.iter().map(|(c, n)| (*c, n.to_string()))).collect();
-        for (code, name) in opts {
-            let tw = p.layout_no_wrap(name.clone(), font(14.0), Color32::WHITE).size().x + 16.0;
-            let cr = Rect::from_min_size(Pos2::new(lx, lr.center().y - 13.0), Vec2::new(tw, 26.0));
-            let resp = ui.allocate_rect(cr, Sense::click());
-            let on = chosen == code;
-            p.rect(cr, CornerRadius::same(13), if on { Color32::from_rgba_unmultiplied(255, 209, 102, 36) } else if resp.hovered() { Color32::from_white_alpha(14) } else { Color32::TRANSPARENT },
-                Stroke::new(1.0_f32, if on { GOLD } else { Color32::from_white_alpha(40) }), StrokeKind::Inside);
-            p.text(cr.center(), Align2::CENTER_CENTER, &name, font(14.0), if on { GOLD } else { Color32::WHITE });
-            if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
-            if resp.clicked() && !on {
-                self.cfg.set_str("launcher", "lang", code);
-                self.cfg.save();
-                i18n::set(code);
-                apply_fonts(ui.ctx());
-            }
-            lx += tw + 6.0;
-        }
-        y += 40.0;
+        let dw = opts.iter().map(|o| p.layout_no_wrap(o.1.clone(), font(14.0), Color32::WHITE).size().x).fold(0.0_f32, f32::max) + 44.0;
+        let dr = Rect::from_min_size(Pos2::new(lr.min.x + 12.0 + lw + 12.0, lr.center().y - 14.0), Vec2::new(dw, 28.0));
+        let dresp = ui.allocate_rect(dr, Sense::click());
+        p.rect(dr, CornerRadius::same(8), if lang_open || dresp.hovered() { Color32::from_white_alpha(18) } else { Color32::from_white_alpha(8) },
+            Stroke::new(1.0_f32, if lang_open { GOLD } else { Color32::from_white_alpha(50) }), StrokeKind::Inside);
+        p.t(Pos2::new(dr.min.x + 12.0, dr.center().y), Align2::LEFT_CENTER, &cur_name, font(14.0), Color32::WHITE);
+        Self::chevron(&p, Pos2::new(dr.max.x - 16.0, dr.center().y), 2, Color32::from_white_alpha(180));
+        if dresp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        let mut toggle_lang = dresp.clicked();
         if !lin {
-            let gr = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(w - 12.0, 34.0));
-            let gw = p.t(Pos2::new(gr.min.x + 12.0, gr.center().y), Align2::LEFT_CENTER, "Floppa Mining graphics", font(15.0), Color32::from_white_alpha(170)).width();
-            let mut gx = gr.min.x + 12.0 + gw + 14.0;
+            // 3.11.0 (Kian 2026-12-18): Floppa Mining's graphics on Windows: Vulkan (default) or DirectX 12. Linux is always Vulkan.
+            let mut gx = lr.max.x - 12.0;
             let cur_gfx = gfx_driver(&self.cfg);
-            for (code, name) in [("vulkan", "Vulkan"), ("d3d12", "DirectX 12")] {
+            for (code, name) in [("d3d12", "DirectX 12"), ("vulkan", "Vulkan")] {
                 let tw = p.layout_no_wrap(name.to_string(), font(14.0), Color32::WHITE).size().x + 16.0;
-                let cr = Rect::from_min_size(Pos2::new(gx, gr.center().y - 13.0), Vec2::new(tw, 26.0));
-                let resp = ui.allocate_rect(cr, Sense::click());
+                gx -= tw;
+                let cr = Rect::from_min_size(Pos2::new(gx, lr.center().y - 13.0), Vec2::new(tw, 26.0));
+                gx -= 6.0;
+                let resp = ui.allocate_rect(cr, if live { Sense::click() } else { Sense::hover() });
                 let on = cur_gfx == code;
-                p.rect(cr, CornerRadius::same(13), if on { Color32::from_rgba_unmultiplied(255, 209, 102, 36) } else if resp.hovered() { Color32::from_white_alpha(14) } else { Color32::TRANSPARENT },
+                p.rect(cr, CornerRadius::same(13), if on { Color32::from_rgba_unmultiplied(255, 209, 102, 36) } else if resp.hovered() && live { Color32::from_white_alpha(14) } else { Color32::TRANSPARENT },
                     Stroke::new(1.0_f32, if on { GOLD } else { Color32::from_white_alpha(40) }), StrokeKind::Inside);
                 p.text(cr.center(), Align2::CENTER_CENTER, name, font(14.0), if on { GOLD } else { Color32::WHITE });
-                if resp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
-                if resp.clicked() && !on {
+                if resp.hovered() && live { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                if resp.clicked() && live && !on {
                     self.cfg.set_str("launcher", "gfx", code);
                     self.cfg.save();
                     self.status = format!("Floppa Mining starts with {name} from the next PLAY.");
                 }
-                gx += tw + 6.0;
             }
-            y += 40.0;
+            p.t(Pos2::new(gx - 8.0, lr.center().y), Align2::RIGHT_CENTER, "Graphics", font(15.0), Color32::from_white_alpha(170));
         }
+        y += 44.0;
         for (sec, key, label, def) in toggles {
-            let r = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(w - 12.0, 30.0));
-            let resp = ui.allocate_rect(r, Sense::click());
-            if resp.hovered() { p.rect_filled(r, CornerRadius::same(6), Color32::from_white_alpha(14)); }
+            let r = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(w - 12.0, st - 2.0));
             let on = self.cfg.get_bool(sec, key, def);
-            let bx = Rect::from_min_size(Pos2::new(r.min.x + 8.0, r.center().y - 8.0), Vec2::splat(16.0));
-            p.rect(bx, CornerRadius::same(4), if on { GOLD } else { Color32::TRANSPARENT }, Stroke::new(1.5_f32, if on { GOLD } else { Color32::from_white_alpha(120) }), StrokeKind::Inside);
-            if on { p.t(bx.center(), Align2::CENTER_CENTER, "✔", font(12.0), INK); }
-            p.t(Pos2::new(r.min.x + 34.0, r.center().y), Align2::LEFT_CENTER, label, font(15.0), Color32::WHITE);
-            if resp.clicked() {
+            if self.check_row(ui, &p, r, label, on, live) {
                 self.cfg.set_bool(sec, key, !on);
                 self.cfg.save();
                 if key == "autostart" { set_autostart(!on); }
@@ -1895,16 +1912,56 @@ impl App {
                     && !shown_games(self.cfg.get_bool("launcher", "hide_in_work", true), self.cfg.get_bool("launcher", "hide_cancelled", true)).iter().any(|g| g.id == self.cur) {
                     self.switch_game("mining");
                 }
-                if key == "notify" && !on { self.popup("Notifications are on", "You'll get one like this when a major Floppa Mining update is out.", true); }
-                if key == "notify_all" && !on { self.popup("Small updates too", "You'll also hear about the smaller updates with fixes.", false); }
             }
-            y += 32.0;
+            y += st;
         }
+        // the Notifications page: what is on, and an arrow
+        {
+            let r = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(w - 12.0, st - 2.0));
+            let resp = ui.allocate_rect(r, if live { Sense::click() } else { Sense::hover() });
+            if resp.hovered() && live { p.rect_filled(r, CornerRadius::same(6), Color32::from_white_alpha(14)); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+            p.t(Pos2::new(r.min.x + 12.0, r.center().y), Align2::LEFT_CENTER, "Notifications", font(15.0), Color32::WHITE);
+            let state = if !self.cfg.get_bool("win", "notify", true) { "Off" }
+                else if self.cfg.get_bool("win", "notify_all", false) { "Every update" } else { "Major updates" };
+            p.t(Pos2::new(r.max.x - 28.0, r.center().y), Align2::RIGHT_CENTER, state, font(14.0), Color32::from_white_alpha(130));
+            Self::chevron(&p, Pos2::new(r.max.x - 14.0, r.center().y), 0, Color32::from_white_alpha(170));
+            if resp.clicked() && live { self.settings_page = 1; }
+            y += st;
+        }
+        if lang_open {
+            // the list opens under the button, on top of the rows below
+            let lh = opts.len() as f32 * 30.0 + 8.0;
+            let lb = Rect::from_min_size(Pos2::new(dr.min.x, dr.max.y + 4.0), Vec2::new(dw.max(180.0), lh));
+            let fg = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("lang_list")));
+            fg.rect(lb, CornerRadius::same(8), Color32::from_rgb(10, 10, 13), Stroke::new(1.0_f32, Color32::from_white_alpha(60)), StrokeKind::Inside);
+            let mut ly = lb.min.y + 4.0;
+            let hover = ui.ctx().pointer_hover_pos();
+            let clicked_at = ui.ctx().input(|i| if i.pointer.primary_released() { i.pointer.interact_pos() } else { None });
+            for (code, name) in &opts {
+                let ir = Rect::from_min_size(Pos2::new(lb.min.x + 4.0, ly), Vec2::new(lb.width() - 8.0, 28.0));
+                let on = chosen == *code;
+                if hover.map(|h| ir.contains(h)).unwrap_or(false) { fg.rect_filled(ir, CornerRadius::same(6), Color32::from_white_alpha(20)); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                fg.text(Pos2::new(ir.min.x + 10.0, ir.center().y), Align2::LEFT_CENTER, name, font(14.0), if on { GOLD } else { Color32::WHITE });
+                if clicked_at.map(|c| ir.contains(c)).unwrap_or(false) {
+                    toggle_lang = true;
+                    if !on {
+                        self.cfg.set_str("launcher", "lang", code);
+                        self.cfg.save();
+                        i18n::set(code);
+                        apply_fonts(ui.ctx());
+                    }
+                }
+                ly += 30.0;
+            }
+            // a click anywhere else closes the list
+            if !toggle_lang && clicked_at.map(|c| !lb.contains(c) && !dr.contains(c)).unwrap_or(false) { self.lang_open = false; }
+        }
+        if toggle_lang { self.lang_open = !self.lang_open; }
         p.hline(panel.min.x + 10.0..=panel.max.x - 10.0, y + 5.0, Stroke::new(1.0_f32, Color32::from_white_alpha(30)));
         y += 12.0;
         for (id, label) in actions.iter() {
-            let r = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(w - 12.0, 30.0));
-            let enabled = !(matches!(id, 2..=5) && self.busy);
+            let r = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(w - 12.0, st - 2.0));
+            let enabled = !(matches!(id, 2..=5) && self.busy) && live;
             let resp = ui.allocate_rect(r, if enabled { Sense::click() } else { Sense::hover() });
             if resp.hovered() && enabled { p.rect_filled(r, CornerRadius::same(6), Color32::from_white_alpha(14)); }
             p.t(Pos2::new(r.min.x + 12.0, r.center().y), Align2::LEFT_CENTER, label, font(15.0), if enabled { Color32::WHITE } else { Color32::from_white_alpha(90) });
@@ -1929,7 +1986,7 @@ impl App {
                     _ => {}
                 }
             }
-            y += 32.0;
+            y += st;
         }
         p.hline(panel.min.x + 10.0..=panel.max.x - 10.0, y + 5.0, Stroke::new(1.0_f32, Color32::from_white_alpha(30)));
         // 3.6.0 (Kian): the launcher's size next to its version: the official numbers of this version from latest.json
@@ -1946,7 +2003,59 @@ impl App {
         };
         p.t(Pos2::new(panel.min.x + 18.0, y + 22.0), Align2::LEFT_CENTER, format!("Launcher {LAUNCHER_VERSION} · {} edition", edition()), font(14.0), Color32::from_white_alpha(110));
         p.t(Pos2::new(panel.max.x - 18.0, y + 22.0), Align2::RIGHT_CENTER, sizes, font(14.0), Color32::from_white_alpha(110));
-        if outside { self.settings_open = false; }
+        if outside { self.settings_open = false; self.lang_open = false; }
+    }
+
+    /// 3.12.1 (Kian, 2026-12-20): Notifications on their own page: back, the three switches, a test button
+    fn draw_notify_settings(&mut self, ui: &mut egui::Ui, gear: Rect) {
+        let rows: [(&str, &str, &str, bool); 3] = [
+            ("win", "notify", "Notifications for major updates (new worlds, big features)", true),
+            ("win", "notify_all", "Also notify me about small updates (fixes)", false),
+            ("win", "notify_daily", "Daily reward reminder (once, when it's ready)", true),
+        ];
+        let w = rows.iter().map(|t| ui.painter().layout_no_wrap(tr(t.2), font(15.0), Color32::WHITE).size().x + 60.0).fold(560.0_f32, f32::max).min(1040.0);
+        let h = 44.0 + 10.0 + 3.0 * 34.0 + 12.0 + 40.0 + 64.0;
+        let panel = Rect::from_min_size(Pos2::new(gear.max.x - w, gear.max.y + 6.0), Vec2::new(w, h));
+        let p = ui.painter().clone();
+        let outside = ui.ctx().input(|i| i.pointer.any_click() && i.pointer.interact_pos().map(|q| !panel.contains(q) && !gear.contains(q)).unwrap_or(false));
+        p.rect(panel, CornerRadius::same(12), Color32::from_rgb(16, 16, 21), Stroke::new(1.0_f32, Color32::from_white_alpha(40)), StrokeKind::Inside);
+        let mut y = panel.min.y + 8.0;
+        // back + title
+        let br = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(96.0, 34.0));
+        let bresp = ui.allocate_rect(br, Sense::click());
+        if bresp.hovered() { p.rect_filled(br, CornerRadius::same(6), Color32::from_white_alpha(14)); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        Self::chevron(&p, Pos2::new(br.min.x + 16.0, br.center().y), 1, Color32::WHITE);
+        p.t(Pos2::new(br.min.x + 28.0, br.center().y), Align2::LEFT_CENTER, "Back", font(15.0), Color32::WHITE);
+        p.t(Pos2::new(panel.center().x, br.center().y), Align2::CENTER_CENTER, "Notifications", font(17.0), GOLD);
+        if bresp.clicked() { self.settings_page = 0; }
+        y += 44.0;
+        p.hline(panel.min.x + 10.0..=panel.max.x - 10.0, y - 4.0, Stroke::new(1.0_f32, Color32::from_white_alpha(30)));
+        y += 6.0;
+        let major_on = self.cfg.get_bool("win", "notify", true);
+        for (sec, key, label, def) in rows {
+            let r = Rect::from_min_size(Pos2::new(panel.min.x + 6.0, y), Vec2::new(w - 12.0, 32.0));
+            let live = key != "notify_all" || major_on;   // small updates only make sense with update notifications on
+            let on = self.cfg.get_bool(sec, key, def) && live;
+            if self.check_row(ui, &p, r, label, on, live) {
+                self.cfg.set_bool(sec, key, !on);
+                self.cfg.save();
+                if key == "notify" && !on { self.popup("Notifications are on", "You'll get one like this when a major Floppa Mining update is out.", true); }
+                if key == "notify_all" && !on { self.popup("Small updates too", "You'll also hear about the smaller updates with fixes.", false); }
+            }
+            y += 34.0;
+        }
+        y += 6.0;
+        let tr_ = Rect::from_min_size(Pos2::new(panel.min.x + 16.0, y), Vec2::new(w - 32.0, 36.0));
+        let tresp = ui.allocate_rect(tr_, Sense::click());
+        p.rect(tr_, CornerRadius::same(10), if tresp.hovered() { Color32::from_rgba_unmultiplied(255, 209, 102, 40) } else { Color32::from_rgba_unmultiplied(255, 209, 102, 18) },
+            Stroke::new(1.0_f32, GOLD), StrokeKind::Inside);
+        p.t(tr_.center(), Align2::CENTER_CENTER, "Send a test notification", font(15.0), Color32::WHITE);
+        if tresp.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+        if tresp.clicked() { self.popup("Floppa Mining notifications work", "You'll get messages like this for new updates and your daily reward.", true); }
+        y += 46.0;
+        p.t(Pos2::new(panel.min.x + 18.0, y + 8.0), Align2::LEFT_CENTER, "They show in the corner of the screen and never take you out of a game.", font(13.0), Color32::from_white_alpha(120));
+        p.t(Pos2::new(panel.min.x + 18.0, y + 28.0), Align2::LEFT_CENTER, "The launcher has to run (in the tray) for them to show.", font(13.0), Color32::from_white_alpha(120));
+        if outside { self.settings_open = false; self.settings_page = 0; }
     }
 
     fn draw_account(&mut self, ui: &mut egui::Ui) {
