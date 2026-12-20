@@ -2,6 +2,11 @@
 
 Build, release and history notes. The public overview is the [README](../README.md).
 
+**2026-12-20:** the old Godot launcher (main.gd, main.tscn, project.godot, export_presets.cfg, its fonts, pictures and
+Godot tests) was deleted (Kian OK'd): the launcher is Rust only (`rust/`, its own copies in `rust/assets`). Notes below
+about `main.gd` are history. The repo was renamed from floppamining-launcher to **floppa-launcher** the same day
+(GitHub forwards the old addresses).
+
 ## What this is
 The **Floppa Launcher** is the free launcher of **[Floppa Mining](https://floppamining.com/)**, a free multiplayer
 mining game by KianFloppa: dig for treasure chests and ores, upgrade your tools, hatch and trade pets, on shared servers
