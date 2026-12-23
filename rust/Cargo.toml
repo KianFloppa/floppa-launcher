@@ -1,6 +1,6 @@
 [package]
 name = "floppa-launcher"
-version = "3.12.1"
+version = "3.12.2"
 edition = "2021"
 description = "Floppa Launcher: installs, updates and starts the Floppa games"
 build = "build.rs"
@@ -33,7 +33,16 @@ mslnk = "0.1"
 rfd = { version = "0.15", default-features = false }   # 3.6.0: the Windows folder dialog (first start: where to install)
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ksni = { version = "0.3", features = ["blocking"] }
+ksni = { version = "0.3", features = ["blocking"] }   # the tray on desktops that draw the menu themselves
+# 3.12.2: on KDE Plasma the tray and its black menu are our own (trayitem.rs, traymenu_linux.rs); all of these were
+# already in the tree through winit, egui and ksni
+zbus = { version = "5", default-features = false, features = ["tokio", "blocking-api"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+rustix = { version = "1", features = ["fs", "event"] }
+ab_glyph = "0.2"
+winit = { version = "0.30", default-features = false, features = ["x11"] }   # the one eframe uses: to pick X11
 
 [build-dependencies]
 winresource = "0.1"

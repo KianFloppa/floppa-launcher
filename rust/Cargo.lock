@@ -915,8 +915,9 @@ dependencies = [
 
 [[package]]
 name = "floppa-launcher"
-version = "3.12.1"
+version = "3.12.2"
 dependencies = [
+ "ab_glyph",
  "eframe",
  "egui",
  "image",
@@ -926,14 +927,20 @@ dependencies = [
  "open",
  "raw-window-handle",
  "rfd",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sha2",
  "tray-icon",
  "ureq",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
  "windows-sys 0.61.2",
+ "winit",
  "winreg",
  "winresource",
+ "zbus 5.19.0",
  "zip",
  "zstd",
 ]

@@ -985,7 +985,12 @@ pub fn shortcut_path(key: &str) -> Option<PathBuf> {
 }
 
 pub fn shortcut_exists(key: &str) -> bool {
-    shortcut_path(key).map(|p| p.exists()).unwrap_or(false)
+    shortcut_path(key).map(|p| p.exists() && !is_hidden_entry(&p)).unwrap_or(false)
+}
+
+/// 3.12.2, Linux: the entry that only gives the window its icon (see apply_system). Not a shortcut: no menu shows it.
+fn is_hidden_entry(p: &Path) -> bool {
+    cfg!(not(windows)) && fs::read_to_string(p).map(|t| t.lines().any(|l| l == "NoDisplay=true")).unwrap_or(false)
 }
 
 /// Makes (or remakes) one shortcut to this launcher.
@@ -999,6 +1004,8 @@ pub fn make_shortcut(key: &str) -> Result<(), String> {
 
 pub fn remove_shortcut(key: &str) {
     if let Some(p) = shortcut_path(key) { let _ = fs::remove_file(p); }
+    #[cfg(not(windows))]
+    hidden_entry();
     refresh_icons();
 }
 
@@ -1016,14 +1023,35 @@ fn write_shortcut(me: &Path, path: &Path, extra: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
+        let hidden = extra == HIDDEN;
+        let args = if hidden { "" } else { extra };
         let icon = data_dir().join("launcher_icon.png");
         let _ = fs::create_dir_all(data_dir());
-        if !icon.exists() { let _ = fs::write(&icon, include_bytes!("../assets/tray.png")); }
-        let entry = format!("[Desktop Entry]\nType=Application\nName=Floppa Launcher\nComment=Install, update and play the Floppa games\nExec=\"{}\"{}\nIcon={}\nTerminal=false\nCategories=Game;\nStartupWMClass=Floppa Launcher\n", me.display(), extra, icon.display());
-        fs::write(path, entry).map_err(|e| e.to_string())?;
+        let png: &[u8] = include_bytes!("../assets/icon.png");
+        if fs::read(&icon).map(|b| b != png).unwrap_or(true) { let _ = fs::write(&icon, png); }
+        let entry = format!("[Desktop Entry]\nType=Application\nName=Floppa Launcher\nComment=Install, update and play the Floppa games\nExec=\"{}\"{}\nIcon={}\nTerminal=false\nCategories=Game;\nStartupWMClass=floppa-launcher\n{}", me.display(), args, icon.display(), if hidden { "NoDisplay=true\n" } else { "" });
+        // only when something changed: every write makes the desktop read all its entries again
+        if fs::read_to_string(path).map(|t| t != entry).unwrap_or(true) {
+            fs::write(path, entry).map_err(|e| e.to_string())?;
+            ENTRY_CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         set_runnable(path);
         Ok(())
     }
+}
+
+#[cfg(not(windows))]
+const HIDDEN: &str = "hidden";
+#[cfg(not(windows))]
+static ENTRY_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 3.12.2 (Kian, 2026-12-23: a game controller in the taskbar): on Wayland the taskbar takes a window's icon from the
+/// app's desktop entry and from nowhere else. Without a shortcut in the app menu there is none, so this writes one with
+/// NoDisplay: no menu lists it, it only carries the name and the icon.
+#[cfg(not(windows))]
+fn hidden_entry() {
+    let (Ok(me), Some(p)) = (std::env::current_exe(), shortcut_path("startmenu")) else { return };
+    if !p.exists() || is_hidden_entry(&p) { let _ = write_shortcut(&me, &p, HIDDEN); }
 }
 
 fn refresh_icons() {
@@ -1031,6 +1059,16 @@ fn refresh_icons() {
     unsafe {
         windows_sys::Win32::UI::Shell::SHChangeNotify(windows_sys::Win32::UI::Shell::SHCNE_ASSOCCHANGED as i32,
             windows_sys::Win32::UI::Shell::SHCNF_IDLIST, std::ptr::null(), std::ptr::null());
+    }
+    // KDE keeps its own copy of all entries: without this a pinned launcher keeps its old icon
+    #[cfg(not(windows))]
+    if ENTRY_CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        std::thread::spawn(|| {
+            for tool in ["kbuildsycoca6", "kbuildsycoca5"] {
+                let run = std::process::Command::new(tool).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+                if run.is_ok() { break; }
+            }
+        });
     }
 }
 
@@ -1047,9 +1085,13 @@ pub fn apply_system(cfg: &Cfg) {
     }
     #[cfg(not(windows))]
     for key in SHORTCUTS {
-        if let Some(p) = shortcut_path(key) { if p.exists() { let _ = write_shortcut(&me, &p, ""); } }
+        if let Some(p) = shortcut_path(key) { if shortcut_exists(key) { let _ = write_shortcut(&me, &p, ""); } }
     }
+    #[cfg(not(windows))]
+    hidden_entry();
     set_autostart(cfg.get_bool("win", "autostart", false));
+    #[cfg(not(windows))]
+    refresh_icons();
 }
 
 /// "Start with Windows / the PC (in the tray)": only when the player turned it on (Settings).

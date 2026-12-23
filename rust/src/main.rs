@@ -8,6 +8,10 @@ mod core;
 mod i18n;
 #[allow(dead_code)] // the menu is Windows only
 mod traymenu;
+#[cfg(target_os = "linux")]
+mod trayitem;
+#[cfg(target_os = "linux")]
+mod traymenu_linux;
 mod notifypop;
 
 use crate::core::*;
@@ -115,6 +119,16 @@ fn wake_window() {
     }
 }
 
+/// 3.12.2: a Wayland window can't hide itself, come back or come to the front, so "Close to the tray", "Start with the
+/// PC (in the tray)" and the tray's "Show" did nothing there. Through the X server that every desktop with Wayland brings
+/// along (Xwayland) they all work. Without one the launcher stays a Wayland window as before (`--wayland`: always).
+#[cfg(target_os = "linux")]
+fn x_server_there() -> bool {
+    let d = std::env::var("DISPLAY").unwrap_or_default();
+    let n = d.strip_prefix(':').unwrap_or("").split('.').next().unwrap_or("").to_string();
+    !n.is_empty() && std::os::unix::net::UnixStream::connect(format!("/tmp/.X11-unix/X{n}")).is_ok()
+}
+
 struct App {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -165,6 +179,8 @@ struct App {
     shot: Option<String>,
     shot_at: Option<Instant>,
     hidden: bool,
+    #[cfg(target_os = "linux")]
+    hide_again: u8,
     panel_h: f32,
     quit_at: Option<Instant>,
     here_at: Option<Instant>,    // 3.3: last "launcher open" beat (POST /v1/here) while the window shows; None = none / left
@@ -249,10 +265,18 @@ fn main() -> eframe::Result<()> {
         .with_resizable(false)
         .with_maximize_button(false)
         .with_title(format!("{APP_NAME} · {} edition", edition()))
-        .with_app_id("Floppa Launcher");
+        .with_app_id("floppa-launcher"); // = the desktop entry's file name: the taskbar finds the icon by it
     if let Some(i) = icon { vp = vp.with_icon(std::sync::Arc::new(i)); }
     if arg("--tray") { vp = vp.with_visible(false); }
-    let opts = eframe::NativeOptions { viewport: vp, ..Default::default() };
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut opts = eframe::NativeOptions { viewport: vp, ..Default::default() };
+    #[cfg(target_os = "linux")]
+    if !arg("--wayland") && x_server_there() {
+        opts.event_loop_builder = Some(Box::new(|b| {
+            use winit::platform::x11::EventLoopBuilderExtX11;
+            b.with_x11();
+        }));
+    }
     eframe::run_native(APP_NAME, opts, Box::new(move |cc| Ok(Box::new(App::new(cc, listener)))))
 }
 
@@ -335,7 +359,7 @@ impl App {
             settings_open: false, settings_page: 0, lang_open: false, page: Page::None, f_name: String::new(), f_pw: String::new(), f_pw2: String::new(),
             f_msg: String::new(), f_busy: false, acc_id: String::new(), acc_token: String::new(), acc_name: String::new(),
             self_update_ok: !arg("--no-self-update") && !cfg!(debug_assertions), shot: arg_val("--shot="), shot_at: None,
-            hidden: arg("--tray"), nudge: 0, need: Default::default(), quit_at: None, here_at: None, panel_h: 420.0,
+            hidden: arg("--tray"), #[cfg(target_os = "linux")] hide_again: 3, nudge: 0, need: Default::default(), quit_at: None, here_at: None, panel_h: 420.0,
             chat: Value::Null, chat_installed: chat_installed(), chat_busy: false, chat_prog: None, chat_click: false, chat_wait: None, logo_mining: None, fr: Value::Null, fr_add: String::new(), fr_msg: String::new(), chat_icon: None, chat_err: String::new(),
             online: HashMap::new(), online_at: None, menu_open: false, confirm_uninstall: false,
             setup_dir: None, setup_chat: true, setup_desk: true, setup_menu: true, setup_msg: String::new(), me_at: None,
@@ -417,8 +441,41 @@ impl App {
         self._tray = tray_icon::TrayIconBuilder::new().with_icon(icon).with_tooltip(APP_NAME).build().ok();
     }
 
+    /// 3.12.2 (Kian, 2026-12-23): KDE Plasma gets the same black menu as Windows (trayitem.rs + traymenu_linux.rs);
+    /// other desktops draw the menu themselves, there is no way for an app to do it.
     #[cfg(target_os = "linux")]
     fn setup_tray(&mut self) {
+        if traymenu_linux::supported() {
+            let Ok(img) = image::load_from_memory(include_bytes!("../assets/tray.png")) else { return };
+            let img = img.to_rgba8();
+            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+            let send = std::sync::Arc::new(move |m: Msg| {
+                let _ = tx.send(m);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.request_repaint();
+            });
+            std::thread::spawn(move || {
+                let (w, h) = (img.width() as i32, img.height() as i32);
+                let _ = trayitem::run("floppa-launcher", APP_NAME, img.into_raw(), w, h, std::sync::Arc::new(move |c| match c {
+                    trayitem::Click::Left => send(Msg::Show),
+                    trayitem::Click::Right(x, y) => {
+                        use crate::traymenu::Item;
+                        let items = vec![
+                            Item { label: tr(&format!("Show {APP_NAME}")), line_above: false },
+                            Item { label: tr("Check For Updates"), line_above: true },
+                            Item { label: tr("Exit"), line_above: false },
+                        ];
+                        let send = send.clone();
+                        traymenu_linux::show(x, y, items, std::sync::Arc::new(move |i| match i {
+                            0 => send(Msg::Tray(0)),
+                            1 => send(Msg::Tray(2)),
+                            _ => std::process::exit(0),
+                        }));
+                    }
+                }));
+            });
+            return;
+        }
         struct T { tx: Sender<Msg>, ctx: egui::Context }
         impl T {
             fn send(&self, m: Msg) {
@@ -1357,6 +1414,13 @@ impl eframe::App for App {
             }
         }
         self.here_beat();
+        // 3.12.2: eframe shows the window after its first picture even when it was asked to start hidden
+        #[cfg(target_os = "linux")]
+        if self.hidden && self.hide_again > 0 {
+            self.hide_again -= 1;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.request_repaint();
+        }
         if self.hidden && self.shot.is_none() {
             return; // in the tray: only the heartbeat wakes us (update checks, game running); nothing is drawn
         }
