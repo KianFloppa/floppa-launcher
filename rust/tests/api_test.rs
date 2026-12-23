@@ -2,6 +2,9 @@
 #[path = "../src/core.rs"]
 #[allow(dead_code)]
 mod core;
+#[path = "../src/i18n.rs"]
+#[allow(dead_code)]
+mod i18n;
 
 #[test]
 fn signup_login_me_logout() {
